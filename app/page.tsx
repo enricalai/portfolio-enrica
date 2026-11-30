@@ -48,6 +48,8 @@ const artworks = [
   { id: 25, title: "Manchild", technique: "Digital", image: "/images/oeuvres/oeuvre-16.jpg", dimensions: "Undefined", year: "2025", orientation: "square" },
   { id: 26, title: "Little Jade", technique: "Watercolor", image: "/images/oeuvres/oeuvre-14.jpg", dimensions: "21x29cm", year: "2021", orientation: "portrait" },
   { id: 27, title: "Chinese Tea Time Party", technique: "Colored pencil", image: "/images/oeuvres/oeuvre-4.jpg", dimensions: "14x21cm", year: "2024", orientation: "portrait" },
+  { id: 28, title: "Portrait study in black chalk", technique: "Black stone", image: "/images/oeuvres/oeuvre-27.jpg", dimensions: "A3", year: "2020", orientation: "portrait" },
+  { id: 29, title: "Cockfight", technique: "Colored pencil", image: "/images/oeuvres/oeuvre-28.jpg", dimensions: "24x32cm", year: "2026", orientation: "landscape" },
 ];
 
 // ========== HELPER FUNCTION ==========
