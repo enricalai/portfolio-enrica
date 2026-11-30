@@ -1,9 +1,26 @@
 "use client";
 
-import { motion, useScroll, useTransform } from "framer-motion";
+import {
+  motion,
+  AnimatePresence,
+  animate,
+  useInView,
+  useScroll,
+  useTransform,
+} from "framer-motion";
 import Image from "next/image";
-import { useState, useEffect, useRef } from "react";
-import emailjs from '@emailjs/browser';
+import { Cormorant_Garamond } from "next/font/google";
+import { useState, useEffect, useRef, useMemo } from "react";
+import emailjs from "@emailjs/browser";
+
+// ========== FONT ==========
+const serif = Cormorant_Garamond({
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600"],
+  style: ["normal", "italic"],
+  variable: "--font-serif",
+});
+const SERIF = "font-[family-name:var(--font-serif)]";
 
 // ========== ARTWORK CATEGORIES ==========
 const categories = [
@@ -16,7 +33,7 @@ const categories = [
   "Marker",
   "Watercolor",
   "Acrylic",
-  "Digital"
+  "Digital",
 ];
 
 // ========== ARTWORKS DATABASE ==========
@@ -53,50 +70,45 @@ const artworks = [
   { id: 30, title: "Autoportrait", technique: "Acrylic", image: "/images/oeuvres/oeuvre-29.jpg", dimensions: "20x20cm", year: "2026", orientation: "square" },
 ];
 
-// ========== HELPER FUNCTION ==========
-const getAspectClass = (orientation: string) => {
-  switch (orientation) {
-    case "landscape":
-      return "aspect-video";
-    case "square":
-      return "aspect-square";
-    default:
-      return "aspect-[3/4]";
-  }
+// Dimensions de réservation (évite que la page saute pendant le chargement)
+const getDims = (orientation: string) => {
+  if (orientation === "landscape") return { w: 1280, h: 960 };
+  if (orientation === "square") return { w: 1000, h: 1000 };
+  return { w: 960, h: 1280 };
 };
 
-// ========== ANIMATION VARIANTS ==========
+// ========== YEARS (calculées depuis les œuvres) ==========
+const allYears = Array.from(new Set(artworks.map((a) => Number(a.year)))).sort(
+  (a, b) => a - b
+);
+const MIN_YEAR = allYears[0];
+const MAX_YEAR = allYears[allYears.length - 1];
+
+type SortMode = "default" | "newest" | "oldest";
+
+// ========== EXHIBITIONS ==========
+const exhibitions = [
+  { year: "2022", title: "Iray volan'ny Sary Hosodoko Edition", place: "Sokela Hanigna, Fianarantsoa" },
+  { year: "2022", title: "Formes et Couleur sans Limites Edition", place: "Alliance Française, Fianarantsoa" },
+  { year: "2025", title: "Endrika sy Loko tsy Manam-petra Edition", place: "Alliance Française, Fianarantsoa" },
+  { year: "2026", title: "KAFE ROVA", place: "Fianarantsoa" },
+  { year: "2026", title: "Formes et Couleur sans Limites Edition", place: "Alliance Française, Fianarantsoa" },
+];
+
 // ========== ANIMATION VARIANTS ==========
 const fadeInUp = {
   hidden: { opacity: 0, y: 30 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: "easeOut" as const } }
+  visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: "easeOut" as const } },
 };
 
 const fadeInLeft = {
   hidden: { opacity: 0, x: -40 },
-  visible: { opacity: 1, x: 0, transition: { duration: 0.6, ease: "easeOut" as const } }
+  visible: { opacity: 1, x: 0, transition: { duration: 0.6, ease: "easeOut" as const } },
 };
 
 const fadeInRight = {
   hidden: { opacity: 0, x: 40 },
-  visible: { opacity: 1, x: 0, transition: { duration: 0.6, ease: "easeOut" as const } }
-};
-
-const staggerContainer = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: { staggerChildren: 0.1, delayChildren: 0.2 }
-  }
-};
-
-const cardHover = {
-  rest: { scale: 1, y: 0 },
-  hover: { 
-    scale: 1.03, 
-    y: -10,
-    transition: { duration: 0.3, type: "spring" as const, stiffness: 300 }
-  }
+  visible: { opacity: 1, x: 0, transition: { duration: 0.6, ease: "easeOut" as const } },
 };
 
 const letterAnimation = {
@@ -104,161 +116,212 @@ const letterAnimation = {
   visible: (i: number) => ({
     opacity: 1,
     y: 0,
-    transition: { delay: i * 0.03, duration: 0.4 }
-  })
+    transition: { delay: i * 0.03, duration: 0.4 },
+  }),
 };
+
+// ========== ANIMATED COUNTER ==========
+function Counter({ value }: { value: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const inView = useInView(ref, { once: true });
+  const [n, setN] = useState(0);
+
+  useEffect(() => {
+    if (!inView) return;
+    const controls = animate(0, value, {
+      duration: 1.5,
+      ease: "easeOut",
+      onUpdate: (v) => setN(Math.round(v)),
+    });
+    return () => controls.stop();
+  }, [inView, value]);
+
+  return <span ref={ref}>{n}</span>;
+}
+
+// ========== SELECT STYLE ==========
+const selectClass =
+  "bg-white border border-[#C47A4D]/20 rounded-full px-3 py-1.5 text-xs text-[#555555] outline-none focus:border-[#C47A4D] transition-colors cursor-pointer";
 
 // ========== MAIN COMPONENT ==========
 export default function Home() {
   const [selectedCategory, setSelectedCategory] = useState("All");
+  const [yearFrom, setYearFrom] = useState(MIN_YEAR);
+  const [yearTo, setYearTo] = useState(MAX_YEAR);
+  const [sortMode, setSortMode] = useState<SortMode>("default");
+  const [lightbox, setLightbox] = useState<number | null>(null);
+  const [failed, setFailed] = useState<number[]>([]);
+  const markFailed = (id: number) =>
+    setFailed((f) => (f.includes(id) ? f : [...f, id]));
   const [scrolled, setScrolled] = useState(false);
   const [formSubmitted, setFormSubmitted] = useState(false);
   const [formError, setFormError] = useState(false);
-  
+
   const formRef = useRef<HTMLFormElement>(null);
-  
-  // Effets parallaxe au scroll
+
+  // Parallax / progress
   const { scrollYProgress } = useScroll();
-  const heroOpacity = useTransform(scrollYProgress, [0, 0.3], [1, 0.2]);
-  const heroScale = useTransform(scrollYProgress, [0, 0.3], [1, 0.95]);
-  const portraitBlur = useTransform(scrollYProgress, [0, 0.2], [0, 5]);
-  const portraitScale = useTransform(scrollYProgress, [0, 0.2], [1, 0.9]);
+  const heroOpacity = useTransform(scrollYProgress, [0, 0.3], [1, 0.4]);
+  const heroScale = useTransform(scrollYProgress, [0, 0.3], [1, 0.97]);
 
   useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 50);
-    };
+    const handleScroll = () => setScrolled(window.scrollY > 50);
     window.addEventListener("scroll", handleScroll);
-    
-    emailjs.init({
-      publicKey: 'A9Y0CJG-BEYUA3DEL',
-    });
-    
+
+    emailjs.init({ publicKey: "A9Y0CJG-BEYUA3DEL" });
+
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  const filteredArtworks =
-    selectedCategory === "All"
-      ? artworks
-      : artworks.filter((a) => a.technique === selectedCategory);
+  // ----- Filtering (technique + dates + tri) -----
+  const filteredArtworks = useMemo(() => {
+    const list = artworks.filter((a) => {
+      const y = Number(a.year);
+      const okTechnique = selectedCategory === "All" || a.technique === selectedCategory;
+      return okTechnique && y >= yearFrom && y <= yearTo;
+    });
+    if (sortMode === "newest") return [...list].sort((a, b) => Number(b.year) - Number(a.year));
+    if (sortMode === "oldest") return [...list].sort((a, b) => Number(a.year) - Number(b.year));
+    return list;
+  }, [selectedCategory, yearFrom, yearTo, sortMode]);
 
-  const sendEmail = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    
-    setFormSubmitted(false);
-    setFormError(false);
-    
-    emailjs.sendForm(
-      'service_u583m19',
-      'template_69nnm59',
-      formRef.current!,
-      {
-        publicKey: 'A9Y0CJG-BEYUA3DEL',
-      }
-    ).then(
-      (result) => {
-        console.log('Email envoyé avec succès:', result.text);
-        setFormSubmitted(true);
-        setFormError(false);
-        formRef.current?.reset();
-        setTimeout(() => setFormSubmitted(false), 5000);
-      },
-      (error) => {
-        console.log('Erreur EmailJS:', error.text);
-        setFormError(true);
-        setTimeout(() => setFormError(false), 5000);
-      }
-    );
+  const dateFilterActive = yearFrom !== MIN_YEAR || yearTo !== MAX_YEAR;
+  const anyFilterActive =
+    dateFilterActive || selectedCategory !== "All" || sortMode !== "default";
+
+  const resetFilters = () => {
+    setSelectedCategory("All");
+    setYearFrom(MIN_YEAR);
+    setYearTo(MAX_YEAR);
+    setSortMode("default");
   };
 
-  // Découpage du titre en lettres
-  const titleText = "Enrica Lai";
-  const titleLetters = titleText.split("");
+  const handleYearFrom = (value: number) => {
+    setYearFrom(value);
+    if (value > yearTo) setYearTo(value);
+  };
+  const handleYearTo = (value: number) => {
+    setYearTo(value);
+    if (value < yearFrom) setYearFrom(value);
+  };
+
+  // ----- Lightbox -----
+  const current = lightbox !== null ? filteredArtworks[lightbox] : null;
+  const total = filteredArtworks.length;
+
+  const closeLightbox = () => setLightbox(null);
+  const prev = () => setLightbox((i) => (i === null ? i : (i - 1 + total) % total));
+  const next = () => setLightbox((i) => (i === null ? i : (i + 1) % total));
+
+  useEffect(() => {
+    if (lightbox === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeLightbox();
+      if (e.key === "ArrowLeft") prev();
+      if (e.key === "ArrowRight") next();
+    };
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lightbox, total]);
+
+  // ----- Email -----
+  const sendEmail = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setFormSubmitted(false);
+    setFormError(false);
+
+    emailjs
+      .sendForm("service_u583m19", "template_69nnm59", formRef.current!, {
+        publicKey: "A9Y0CJG-BEYUA3DEL",
+      })
+      .then(
+        (result) => {
+          console.log("Email envoyé avec succès:", result.text);
+          setFormSubmitted(true);
+          setFormError(false);
+          formRef.current?.reset();
+          setTimeout(() => setFormSubmitted(false), 5000);
+        },
+        (error) => {
+          console.log("Erreur EmailJS:", error.text);
+          setFormError(true);
+          setTimeout(() => setFormError(false), 5000);
+        }
+      );
+  };
+
+  const titleLetters = "Enrica Lai".split("");
+
+  const stats = [
+    { value: artworks.length, label: "Artworks" },
+    { value: categories.length - 1, label: "Techniques" },
+    { value: exhibitions.length, label: "Exhibitions" },
+    { value: MAX_YEAR - MIN_YEAR + 1, label: "Years of work" },
+  ];
 
   return (
-    <main className="bg-[#FDF9F5] overflow-x-hidden">
-      
-      {/* ========== STICKY MENU AVEC GLASSMORPHISM ========== */}
+    <main className={`${serif.variable} bg-[#FDF9F5] overflow-x-hidden`}>
+      {/* ========== PROGRESS BAR ========== */}
+      <motion.div
+        style={{ scaleX: scrollYProgress }}
+        className="fixed top-0 left-0 right-0 h-[2px] bg-[#C47A4D] origin-left z-[60]"
+      />
+
+      {/* ========== NAV ========== */}
       <motion.nav
         initial={{ y: -100 }}
         animate={{ y: 0 }}
         transition={{ duration: 0.5, type: "spring", stiffness: 100 }}
         className={`fixed top-0 left-0 right-0 z-50 py-5 px-6 md:px-12 transition-all duration-500 ${
-          scrolled
-            ? "bg-[#FDF9F5]/80 backdrop-blur-xl shadow-lg"
-            : "bg-transparent"
+          scrolled ? "bg-[#FDF9F5]/80 backdrop-blur-xl shadow-lg" : "bg-transparent"
         }`}
       >
         <div className="max-w-6xl mx-auto flex justify-between items-center">
-          <motion.span 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.5 }}
-            className="font-serif text-lg tracking-wide text-[#2B2B2B]"
-          >
-            Enrica Lai
-          </motion.span>
+          <span className={`${SERIF} text-xl tracking-wide text-[#2B2B2B]`}>Enrica Lai</span>
           <div className="flex gap-8 text-[12px] tracking-[0.15em] uppercase">
-            {["About", "Work", "Contact"].map((item, idx) => (
-              <motion.a
+            {["About", "Work", "Contact"].map((item) => (
+              <a
                 key={item}
                 href={`#${item.toLowerCase()}`}
-                initial={{ opacity: 0, y: -20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.6 + idx * 0.1 }}
-                whileHover={{ scale: 1.05, color: "#C47A4D" }}
-                className="text-[#555555] hover:text-[#C47A4D] transition-all duration-300"
+                className="text-[#555555] hover:text-[#C47A4D] transition-colors duration-300"
               >
                 {item}
-              </motion.a>
+              </a>
             ))}
           </div>
         </div>
       </motion.nav>
 
-      {/* ========== HERO SECTION AVEC PARALLAXE ========== */}
-      <motion.section 
-        id="home" 
+      {/* ========== HERO ========== */}
+      <motion.section
+        id="home"
         style={{ opacity: heroOpacity, scale: heroScale }}
         className="min-h-screen flex items-center px-6 md:px-12 pt-28 pb-16 relative overflow-hidden"
       >
-        {/* Cercles décoratifs animés */}
         <motion.div
-          animate={{ 
-            scale: [1, 1.2, 1],
-            rotate: [0, 90, 0],
-          }}
+          animate={{ scale: [1, 1.2, 1], rotate: [0, 90, 0] }}
           transition={{ duration: 20, repeat: Infinity, ease: "linear" }}
           className="absolute top-20 -right-20 w-96 h-96 bg-[#C47A4D]/5 rounded-full blur-3xl"
         />
         <motion.div
-          animate={{ 
-            scale: [1, 1.3, 1],
-            rotate: [0, -90, 0],
-          }}
+          animate={{ scale: [1, 1.3, 1], rotate: [0, -90, 0] }}
           transition={{ duration: 25, repeat: Infinity, ease: "linear" }}
           className="absolute -bottom-40 -left-20 w-96 h-96 bg-[#8B9E8B]/5 rounded-full blur-3xl"
         />
-        
+
         <div className="max-w-6xl mx-auto w-full relative z-10">
           <div className="grid md:grid-cols-2 gap-12 items-center">
-            
-            {/* Left - Text avec animation lettre par lettre */}
-            <motion.div
-              initial="hidden"
-              animate="visible"
-              variants={fadeInLeft}
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 0.2, duration: 0.4 }}
-                className="inline-block px-3 py-1 bg-[#C47A4D]/10 rounded-full mb-6"
-              >
+            <motion.div initial="hidden" animate="visible" variants={fadeInLeft}>
+              <div className="inline-block px-3 py-1 bg-[#C47A4D]/10 rounded-full mb-6">
                 <span className="text-[#C47A4D] text-xs tracking-wider">Visual Artist</span>
-              </motion.div>
-              
-              <h1 className="font-serif text-5xl md:text-6xl lg:text-7xl font-light text-[#2B2B2B] leading-tight">
+              </div>
+
+              <h1 className={`${SERIF} text-6xl md:text-7xl lg:text-8xl font-light text-[#2B2B2B] leading-[0.95]`}>
                 {titleLetters.map((letter, index) => (
                   <motion.span
                     key={index}
@@ -272,19 +335,21 @@ export default function Home() {
                   </motion.span>
                 ))}
               </h1>
-              
-              <motion.p
+
+              <motion.blockquote
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: 0.8, duration: 0.6 }}
-                className="text-[#555555] text-base leading-relaxed mt-6 max-w-md"
+                className="mt-8 max-w-md border-l-2 border-[#C47A4D]/40 pl-5"
               >
-                “And now here is my secret, a very simple secret:
-It is only with the heart that one can see rightly;
-what is essential is invisible to the eye.”
-— The Little Prince
-              </motion.p>
-              
+                <p className={`${SERIF} italic text-xl md:text-2xl text-[#444444] leading-snug whitespace-pre-line`}>
+                  {"“And now here is my secret, a very simple secret:\nIt is only with the heart that one can see rightly;\nwhat is essential is invisible to the eye.”"}
+                </p>
+                <footer className="mt-3 text-xs tracking-wider text-[#8B9E8B]">
+                  The Little Prince
+                </footer>
+              </motion.blockquote>
+
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -295,7 +360,7 @@ what is essential is invisible to the eye.”
                   href="#work"
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.95 }}
-                  className="px-6 py-2.5 bg-[#C47A4D] text-white rounded-full text-sm tracking-wider hover:bg-[#B56A3D] transition-all duration-300 shadow-md hover:shadow-lg"
+                  className="px-6 py-2.5 bg-[#C47A4D] text-white rounded-full text-sm tracking-wider hover:bg-[#B56A3D] transition-colors duration-300 shadow-md"
                 >
                   View Gallery
                 </motion.a>
@@ -303,33 +368,22 @@ what is essential is invisible to the eye.”
                   href="#contact"
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.95 }}
-                  className="px-6 py-2.5 border border-[#C47A4D]/30 text-[#C47A4D] rounded-full text-sm tracking-wider hover:bg-[#C47A4D]/5 transition-all duration-300"
+                  className="px-6 py-2.5 border border-[#C47A4D]/30 text-[#C47A4D] rounded-full text-sm tracking-wider hover:bg-[#C47A4D]/5 transition-colors duration-300"
                 >
                   Contact
                 </motion.a>
               </motion.div>
             </motion.div>
 
-            {/* Right - Portrait avec effet de flou au scroll */}
             <motion.div
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.6, delay: 0.3 }}
-              style={{ 
-                scale: portraitScale,
-                filter: `blur(${portraitBlur}px)`
-              }}
               className="flex justify-center"
             >
-              <motion.div
-                whileHover={{ scale: 1.02 }}
-                transition={{ duration: 0.3 }}
-                className="relative w-72 h-72 md:w-80 md:h-80 lg:w-96 lg:h-96"
-              >
+              <div className="relative w-72 h-72 md:w-80 md:h-80 lg:w-96 lg:h-96">
                 <motion.div
-                  animate={{ 
-                    scale: [1, 1.05, 1],
-                  }}
+                  animate={{ scale: [1, 1.05, 1] }}
                   transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
                   className="absolute -inset-3 rounded-full bg-gradient-to-r from-[#C47A4D]/30 to-[#8B9E8B]/30 blur-2xl"
                 />
@@ -345,13 +399,27 @@ what is essential is invisible to the eye.”
                     unoptimized
                   />
                 </div>
-              </motion.div>
+              </div>
             </motion.div>
           </div>
         </div>
+
+        {/* Scroll indicator */}
+        <motion.a
+          href="#about"
+          aria-label="Scroll to About"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1, y: [0, 8, 0] }}
+          transition={{ opacity: { delay: 1.5 }, y: { duration: 1.8, repeat: Infinity, ease: "easeInOut" } }}
+          className="absolute bottom-6 left-1/2 -translate-x-1/2 text-[#C47A4D]"
+        >
+          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 9l-7 7-7-7" />
+          </svg>
+        </motion.a>
       </motion.section>
 
-      {/* ========== ABOUT SECTION ========== */}
+      {/* ========== ABOUT ========== */}
       <motion.section
         id="about"
         initial="hidden"
@@ -360,29 +428,33 @@ what is essential is invisible to the eye.”
         variants={fadeInUp}
         className="px-6 md:px-12 py-20 relative overflow-hidden"
       >
-        {/* Décoration flottante */}
         <motion.div
           animate={{ x: [0, 30, 0], y: [0, -30, 0] }}
           transition={{ duration: 15, repeat: Infinity, ease: "linear" }}
           className="absolute top-20 right-10 w-64 h-64 bg-[#C47A4D]/5 rounded-full blur-3xl"
         />
-        
+
         <div className="max-w-6xl mx-auto relative z-10">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            viewport={{ once: true }}
-            className="text-center mb-12"
-          >
+          <div className="text-center mb-12">
             <div className="inline-block px-3 py-1 bg-[#C47A4D]/10 rounded-full mb-4">
               <span className="text-[#C47A4D] text-xs tracking-wider">Journey</span>
             </div>
-            <h2 className="font-serif text-3xl md:text-4xl font-light text-[#2B2B2B]">About</h2>
-          </motion.div>
+            <h2 className={`${SERIF} text-4xl md:text-5xl font-light text-[#2B2B2B]`}>About</h2>
+          </div>
+
+          {/* Key figures */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-16 max-w-3xl mx-auto">
+            {stats.map((s) => (
+              <div key={s.label} className="text-center">
+                <div className={`${SERIF} text-5xl md:text-6xl font-light text-[#C47A4D]`}>
+                  <Counter value={s.value} />
+                </div>
+                <p className="text-[#555555] text-xs tracking-wider mt-1">{s.label}</p>
+              </div>
+            ))}
+          </div>
 
           <div className="grid md:grid-cols-2 gap-12 lg:gap-16 items-start">
-            
             <motion.div
               initial="hidden"
               whileInView="visible"
@@ -391,17 +463,17 @@ what is essential is invisible to the eye.”
               className="space-y-6"
             >
               <div className="space-y-5 text-[#555555] leading-relaxed font-light">
-                <p className="text-lg text-[#C47A4D] italic">
-                  "Creativity takes courage" — Henri Matisse
+                <p className={`${SERIF} text-2xl text-[#C47A4D] italic`}>
+                  “Creativity takes courage” — Henri Matisse
                 </p>
                 <p>
-                  Hey, I'm HANITRINIAINA Lai Troy San Lyzee Enrica. I'm 21, living in
-                  Fianarantsoa, and I'm of Chinese-Malagasy descent. Student-wise, I'm into
+                  Hey, I&apos;m HANITRINIAINA Lai Troy San Lyzee Enrica. I&apos;m 21, living in
+                  Fianarantsoa, and I&apos;m of Chinese-Malagasy descent. Student-wise, I&apos;m into
                   computer science at ENI, but art has been my thing since I was a kid.
                 </p>
                 <p>
-                  Fun fact: back then, my coloring books didn't actually have any coloring in
-                  them. Instead of coloring inside the lines, I'd just grab scrap pieces of
+                  Fun fact: back then, my coloring books didn&apos;t actually have any coloring in
+                  them. Instead of coloring inside the lines, I&apos;d just grab scrap pieces of
                   paper, copy the models, and stuff them inside. At first, I was purely into
                   black and white drawing. But then, photographer Pierrot Men saw my sketches
                   and told me to never stop creating. So I kept going and started experimenting
@@ -410,9 +482,9 @@ what is essential is invisible to the eye.”
                 <p>
                   The real turning point was meeting painter Eliradonirina Razafintsalama. He
                   took me under his wing and introduced me to painting. That was it for me—I
-                  just wanted to paint, whether with acrylics or watercolors. Right now, I'm
-                  still evolving. I'm just starting to dip my toes into digital art, and even
-                  though I'm still learning, I'm honestly super proud of how far I've come.
+                  just wanted to paint, whether with acrylics or watercolors. Right now, I&apos;m
+                  still evolving. I&apos;m just starting to dip my toes into digital art, and even
+                  though I&apos;m still learning, I&apos;m honestly super proud of how far I&apos;ve come.
                 </p>
               </div>
             </motion.div>
@@ -425,143 +497,96 @@ what is essential is invisible to the eye.”
               className="space-y-8"
             >
               <div>
-                <h3 className="font-serif text-xl text-[#C47A4D] mb-3">About Me</h3>
+                <h3 className={`${SERIF} text-2xl text-[#C47A4D] mb-3`}>About Me</h3>
                 <p className="text-[#555555] text-sm leading-relaxed">
-                  I'm a self-taught visual artist who finds joy in every stroke, whether on 
-                  paper or digital. My work reflects my mixed heritage and my love for detail, 
-                  texture, and emotion. I constantly seek to learn and evolve, embracing both 
+                  I&apos;m a self-taught visual artist who finds joy in every stroke, whether on
+                  paper or digital. My work reflects my mixed heritage and my love for detail,
+                  texture, and emotion. I constantly seek to learn and evolve, embracing both
                   traditional and new media.
                 </p>
               </div>
 
               <div>
-                <h3 className="font-serif text-xl text-[#C47A4D] mb-4">Techniques</h3>
+                <h3 className={`${SERIF} text-2xl text-[#C47A4D] mb-4`}>Techniques</h3>
                 <div className="flex flex-wrap gap-2">
-                  {["Drawing", "Acrylic painting", "Watercolor", "Digital art", "Illustration", "UI Design"].map((skill, idx) => (
-                    <motion.span
+                  {["Drawing", "Acrylic painting", "Watercolor", "Digital art", "Illustration", "UI Design"].map((skill) => (
+                    <span
                       key={skill}
-                      initial={{ opacity: 0, scale: 0.8 }}
-                      whileInView={{ opacity: 1, scale: 1 }}
-                      transition={{ delay: idx * 0.05 }}
-                      viewport={{ once: true }}
-                      whileHover={{ scale: 1.1, backgroundColor: "#C47A4D", color: "white" }}
-                      className="px-3 py-1 bg-[#C47A4D]/10 rounded-full text-[#555555] text-xs tracking-wide cursor-default transition-all duration-300"
+                      className="px-3 py-1 bg-[#C47A4D]/10 rounded-full text-[#555555] text-xs tracking-wide cursor-default hover:bg-[#C47A4D] hover:text-white transition-colors duration-300"
                     >
                       {skill}
-                    </motion.span>
+                    </span>
                   ))}
                 </div>
               </div>
 
+              {/* Exhibitions timeline */}
               <div>
-                <h3 className="font-serif text-xl text-[#C47A4D] mb-3">Exhibitions</h3>
-                <ul className="space-y-2 text-[#555555] text-sm">
-                  {[
-                    "2022 — Iray volan'ny Sary Hosodoko Edition, Sokela Hanigna Fianarantsoa",
-                    "2022 — Formes et Couleur sans Limites Edition, Alliance Française, Fianarantsoa",
-                    "2025 — Endrika sy Loko tsy Manam-petra Edition, Alliance Française, Fianarantsoa",
-                    "2026 — KAFE ROVA, Fianarantsoa",
-                    "2026 — Formes et Couleur sans Limites Edition, Alliance Française, Fianarantsoa",
-                  ].map((exhibition, idx) => (
+                <h3 className={`${SERIF} text-2xl text-[#C47A4D] mb-4`}>Exhibitions</h3>
+                <ol className="relative border-l border-[#C47A4D]/30 ml-1.5 space-y-5">
+                  {exhibitions.map((ex, idx) => (
                     <motion.li
                       key={idx}
                       initial={{ opacity: 0, x: -10 }}
                       whileInView={{ opacity: 1, x: 0 }}
                       transition={{ delay: idx * 0.1 }}
                       viewport={{ once: true }}
-                      className="flex items-start gap-2"
+                      className="pl-5 relative"
                     >
-                      <motion.span
-                        animate={{ scale: [1, 1.2, 1] }}
-                        transition={{ delay: idx * 0.1, duration: 0.5 }}
-                        className="text-[#C47A4D]"
-                      >
-                        ✦
-                      </motion.span>
-                      <span>{exhibition}</span>
+                      <span className="absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full bg-[#C47A4D] ring-4 ring-[#FDF9F5]" />
+                      <p className="text-[#C47A4D] text-xs tracking-wider">{ex.year}</p>
+                      <p className="text-[#2B2B2B] text-sm">{ex.title}</p>
+                      <p className="text-[#555555]/70 text-xs">{ex.place}</p>
                     </motion.li>
                   ))}
-                </ul>
+                </ol>
               </div>
 
               <div>
-                <h3 className="font-serif text-xl text-[#C47A4D] mb-3">Honors & Awards</h3>
-                <ul className="space-y-2 text-[#555555] text-sm">
-                  <motion.li
-                    initial={{ opacity: 0, x: -10 }}
-                    whileInView={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.4 }}
-                    viewport={{ once: true }}
-                    className="flex items-start gap-2"
-                  >
-                    <span className="text-[#C47A4D]">✦</span>
-                    <span>2025 — Knight of the Order of Arts, Letters and Culture, Fianarantsoa, Madagascar</span>
-                  </motion.li>
-                </ul>
+                <h3 className={`${SERIF} text-2xl text-[#C47A4D] mb-3`}>Honors &amp; Awards</h3>
+                <div className="flex items-start gap-2 text-[#555555] text-sm">
+                  <span className="text-[#C47A4D]">✦</span>
+                  <span>2025 — Knight of the Order of Arts, Letters and Culture, Fianarantsoa, Madagascar</span>
+                </div>
               </div>
 
-              <motion.div
-                initial={{ opacity: 0 }}
-                whileInView={{ opacity: 1 }}
-                transition={{ delay: 0.6 }}
-                viewport={{ once: true }}
-                className="border-l-2 border-[#C47A4D]/30 pl-5 py-2"
-              >
+              <div className="border-l-2 border-[#C47A4D]/30 pl-5 py-2">
                 <p className="text-[#8B9E8B] text-xs tracking-wider uppercase">
-                  "Art is the most beautiful of illusions"
+                  “Art is the most beautiful of illusions”
                 </p>
-              </motion.div>
+              </div>
             </motion.div>
           </div>
         </div>
       </motion.section>
 
-      {/* ========== GALLERY SECTION ========== */}
-      <motion.section
-        id="work"
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, margin: "-100px" }}
-        variants={fadeInUp}
-        className="px-6 md:px-12 py-20 bg-[#F5F0EA]"
-      >
+      {/* ========== GALLERY ========== */}
+      <section id="work" className="px-6 md:px-12 py-20 bg-[#F5F0EA]">
         <div className="max-w-6xl mx-auto">
-          
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5 }}
             viewport={{ once: true }}
-            className="mb-12"
+            className="mb-10"
           >
             <div className="inline-block px-3 py-1 bg-[#C47A4D]/10 rounded-full mb-4">
               <span className="text-[#C47A4D] text-xs tracking-wider">Portfolio</span>
             </div>
-            <h2 className="font-serif text-3xl md:text-4xl font-light text-[#2B2B2B]">
+            <h2 className={`${SERIF} text-4xl md:text-5xl font-light text-[#2B2B2B]`}>
               Selected Works
             </h2>
             <p className="text-[#555555] text-sm mt-2 max-w-md">
-              Explore by technique
+              Explore by technique and by date
             </p>
           </motion.div>
 
-          {/* Filters avec animations */}
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            variants={fadeInUp}
-            className="flex flex-wrap gap-2 mb-10 pb-2 border-b border-[#C47A4D]/10"
-          >
-            {categories.map((cat, idx) => (
-              <motion.button
+          {/* Technique filter */}
+          <div className="flex flex-wrap gap-2 mb-5">
+            {categories.map((cat) => (
+              <button
                 key={cat}
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: idx * 0.03 }}
                 onClick={() => setSelectedCategory(cat)}
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
                 className={`px-4 py-1.5 text-xs rounded-full transition-all duration-300 ${
                   selectedCategory === cat
                     ? "bg-[#C47A4D] text-white shadow-md"
@@ -569,70 +594,139 @@ what is essential is invisible to the eye.”
                 }`}
               >
                 {cat}
-              </motion.button>
+              </button>
             ))}
-          </motion.div>
+          </div>
 
-          {/* Grid avec effets stagger et hover */}
-          <motion.div
-            variants={staggerContainer}
-            initial="hidden"
-            animate="visible"
-            key={selectedCategory}
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
-          >
-            {filteredArtworks.map((artwork) => (
-              <motion.div
-                key={artwork.id}
-                variants={fadeInUp}
-                initial="rest"
-                whileHover="hover"
-                animate="rest"
-                className="group"
+          {/* Date filter + sort */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-10 pb-4 border-b border-[#C47A4D]/10">
+            <div className="flex items-center gap-2">
+              <label htmlFor="year-from" className="text-xs text-[#555555]">From</label>
+              <select
+                id="year-from"
+                value={yearFrom}
+                onChange={(e) => handleYearFrom(Number(e.target.value))}
+                className={selectClass}
               >
-                <motion.div
-                  variants={cardHover}
-                  className={`relative ${getAspectClass(artwork.orientation)} overflow-hidden bg-white rounded-lg shadow-sm group-hover:shadow-xl transition-all duration-500`}
+                {allYears.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="year-to" className="text-xs text-[#555555]">to</label>
+              <select
+                id="year-to"
+                value={yearTo}
+                onChange={(e) => handleYearTo(Number(e.target.value))}
+                className={selectClass}
+              >
+                {allYears.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="sort" className="text-xs text-[#555555]">Sort</label>
+              <select
+                id="sort"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className={selectClass}
+              >
+                <option value="default">Default</option>
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+              </select>
+            </div>
+
+            {anyFilterActive && (
+              <button
+                onClick={resetFilters}
+                className="text-xs text-[#C47A4D] underline underline-offset-4 hover:text-[#B56A3D]"
+              >
+                Reset filters
+              </button>
+            )}
+
+            <p className="text-xs text-[#555555]/70 sm:ml-auto" aria-live="polite">
+              {filteredArtworks.length} {filteredArtworks.length === 1 ? "artwork" : "artworks"}
+              {dateFilterActive && ` · ${yearFrom === yearTo ? yearFrom : `${yearFrom}–${yearTo}`}`}
+            </p>
+          </div>
+
+          {/* Masonry grid */}
+          <div
+            key={`${selectedCategory}-${yearFrom}-${yearTo}-${sortMode}`}
+            className="columns-1 md:columns-2 lg:columns-3 gap-6"
+          >
+            {filteredArtworks.map((artwork, i) => (
+              <motion.figure
+                key={artwork.id}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: Math.min(i * 0.05, 0.5), duration: 0.5 }}
+                className="mb-8 break-inside-avoid group"
+              >
+                <button
+                  type="button"
+                  onClick={() => setLightbox(i)}
+                  aria-label={`Open ${artwork.title}`}
+                  className="block w-full text-left cursor-zoom-in"
                 >
-                  <Image
-                    src={artwork.image}
-                    alt={artwork.title}
-                    fill
-                    className="object-contain transition-transform duration-700 group-hover:scale-110"
-                    sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                    quality={95}
-                    unoptimized
-                  />
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    whileHover={{ opacity: 1 }}
-                    className="absolute inset-0 bg-gradient-to-t from-black/30 to-transparent transition-opacity duration-500"
-                  />
-                </motion.div>
-                <div className="mt-3 text-center">
-                  <h3 className="font-serif text-base text-[#2B2B2B] group-hover:text-[#C47A4D] transition-colors">
+                  <div className="relative overflow-hidden rounded-lg bg-white shadow-sm group-hover:shadow-xl transition-shadow duration-500">
+                    {failed.includes(artwork.id) ? (
+                      <div className="aspect-[3/4] flex flex-col items-center justify-center gap-1 p-4 text-center text-[#555555]/60 text-xs">
+                        <span>Image not found</span>
+                        <code className="break-all">{artwork.image}</code>
+                      </div>
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={artwork.image}
+                        alt={`${artwork.title} — ${artwork.technique}, ${artwork.year}`}
+                        width={getDims(artwork.orientation).w}
+                        height={getDims(artwork.orientation).h}
+                        loading="lazy"
+                        decoding="async"
+                        onError={() => markFailed(artwork.id)}
+                        className="w-full h-auto block transition-transform duration-700 group-hover:scale-105"
+                      />
+                    )}
+                    <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500">
+                      <p className="text-white text-xs tracking-wider">
+                        {artwork.technique} • {artwork.year}
+                      </p>
+                    </div>
+                  </div>
+                </button>
+                <figcaption className="mt-3 text-center">
+                  <h3 className={`${SERIF} text-lg text-[#2B2B2B] group-hover:text-[#C47A4D] transition-colors`}>
                     {artwork.title}
                   </h3>
-                  <p className="text-[#C47A4D] text-xs tracking-wider mt-0.5">{artwork.technique}</p>
-                  <p className="text-[#555555]/60 text-xs mt-0.5">{artwork.dimensions} • {artwork.year}</p>
-                </div>
-              </motion.div>
+                  <p className="text-[#555555]/60 text-xs mt-0.5">{artwork.dimensions}</p>
+                </figcaption>
+              </motion.figure>
             ))}
-          </motion.div>
+          </div>
 
           {filteredArtworks.length === 0 && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="text-center py-16 text-[#555555]"
-            >
-              <p>No artworks in this category.</p>
-            </motion.div>
+            <div className="text-center py-16 text-[#555555]">
+              <p className="mb-3">No artworks match these filters.</p>
+              <button
+                onClick={resetFilters}
+                className="text-sm text-[#C47A4D] underline underline-offset-4"
+              >
+                Reset filters
+              </button>
+            </div>
           )}
         </div>
-      </motion.section>
+      </section>
 
-      {/* ========== CONTACT SECTION ========== */}
+      {/* ========== CONTACT ========== */}
       <motion.section
         id="contact"
         initial="hidden"
@@ -650,26 +744,17 @@ what is essential is invisible to the eye.”
         </div>
 
         <div className="max-w-4xl mx-auto relative z-10">
-          
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            viewport={{ once: true }}
-            className="text-center mb-12"
-          >
+          <div className="text-center mb-12">
             <div className="inline-block px-3 py-1 bg-[#C47A4D]/10 rounded-full mb-4">
               <span className="text-[#C47A4D] text-xs tracking-wider">Collaborate</span>
             </div>
-            <h2 className="font-serif text-3xl md:text-4xl font-light text-[#2B2B2B]">Contact</h2>
+            <h2 className={`${SERIF} text-4xl md:text-5xl font-light text-[#2B2B2B]`}>Contact</h2>
             <p className="text-[#555555] text-sm mt-2">
-              A project, an exhibition, a collaboration? Let's connect.
+              A project, an exhibition, a collaboration? Let&apos;s connect.
             </p>
-          </motion.div>
+          </div>
 
           <div className="grid md:grid-cols-2 gap-10">
-            
-            {/* Contact Info avec animations */}
             <motion.div
               initial="hidden"
               whileInView="visible"
@@ -678,74 +763,64 @@ what is essential is invisible to the eye.”
               className="space-y-6"
             >
               <div>
-                <h3 className="font-serif text-xl text-[#C47A4D] mb-1">Enrica Lai</h3>
+                <h3 className={`${SERIF} text-2xl text-[#C47A4D] mb-1`}>Enrica Lai</h3>
                 <p className="text-[#555555] text-sm">Visual Artist</p>
               </div>
 
               <div className="space-y-3">
-                <motion.a
+                <a
                   href="mailto:laitroysanlyzeeenrica@gmail.com"
-                  whileHover={{ x: 5, color: "#C47A4D" }}
-                  className="flex items-center gap-3 text-[#555555] transition-colors"
+                  className="flex items-center gap-3 text-[#555555] hover:text-[#C47A4D] transition-colors"
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
                   </svg>
                   <span className="text-sm">laitroysanlyzeeenrica@gmail.com</span>
-                </motion.a>
+                </a>
 
-                <motion.div
-                  whileHover={{ x: 5 }}
-                  className="flex items-center gap-3 text-[#555555]"
-                >
+                <div className="flex items-center gap-3 text-[#555555]">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                   </svg>
                   <span className="text-sm">Fianarantsoa / Madagascar</span>
-                </motion.div>
+                </div>
 
-                <motion.a
+                <a
                   href="https://wa.me/261328105313"
                   target="_blank"
                   rel="noopener noreferrer"
-                  whileHover={{ x: 5, color: "#25D366" }}
-                  className="flex items-center gap-3 text-[#555555] transition-colors"
+                  className="flex items-center gap-3 text-[#555555] hover:text-[#25D366] transition-colors"
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                   </svg>
                   <span className="text-sm">+261 32 81 053 13</span>
-                </motion.a>
+                </a>
               </div>
 
               <div>
-                <h3 className="font-serif text-base text-[#2B2B2B] mb-3">Social</h3>
+                <h3 className={`${SERIF} text-lg text-[#2B2B2B] mb-3`}>Social</h3>
                 <div className="flex gap-4">
                   {[
                     { name: "Instagram", href: "https://instagram.com/lai_troysan", color: "hover:text-[#e4405f]" },
                     { name: "Facebook", href: "https://facebook.com/EnricasSketchbook", color: "hover:text-[#1877f2]" },
-                    { name: "TikTok", href: "https://tiktok.com/@lyzee_enrica_lai", color: "hover:text-black" }
-                  ].map((social, idx) => (
-                    <motion.a
+                    { name: "TikTok", href: "https://tiktok.com/@lyzee_enrica_lai", color: "hover:text-black" },
+                  ].map((social) => (
+                    <a
                       key={social.name}
                       href={social.href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      initial={{ opacity: 0, y: 10 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      transition={{ delay: 0.5 + idx * 0.1 }}
-                      whileHover={{ scale: 1.1, y: -2 }}
-                      className={`text-[#555555] ${social.color} transition-all text-sm`}
+                      className={`text-[#555555] ${social.color} transition-colors text-sm`}
                     >
                       {social.name}
-                    </motion.a>
+                    </a>
                   ))}
                 </div>
               </div>
             </motion.div>
 
-            {/* Formulaire EmailJS avec animations */}
             <motion.form
               ref={formRef}
               onSubmit={sendEmail}
@@ -755,43 +830,38 @@ what is essential is invisible to the eye.”
               variants={fadeInRight}
               className="space-y-4"
             >
-              <motion.input
-                whileFocus={{ scale: 1.01 }}
+              <input
                 type="text"
                 name="name"
                 placeholder="Your name"
                 className="w-full px-4 py-3 bg-white border border-[#C47A4D]/20 focus:border-[#C47A4D] outline-none transition-all rounded-lg"
                 required
               />
-              <motion.input
-                whileFocus={{ scale: 1.01 }}
+              <input
                 type="email"
                 name="email"
                 placeholder="Your email"
                 className="w-full px-4 py-3 bg-white border border-[#C47A4D]/20 focus:border-[#C47A4D] outline-none transition-all rounded-lg"
                 required
               />
-              <motion.textarea
-                whileFocus={{ scale: 1.01 }}
+              <textarea
                 name="message"
                 placeholder="Your message..."
                 rows={4}
                 className="w-full px-4 py-3 bg-white border border-[#C47A4D]/20 focus:border-[#C47A4D] outline-none transition-all rounded-lg resize-none"
                 required
               />
-              
-              {/* Message de succès */}
+
               {formSubmitted && (
                 <motion.div
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   className="p-3 bg-green-100 text-green-700 rounded-lg text-sm text-center"
                 >
-                  ✓ Message sent successfully! I'll get back to you soon.
+                  ✓ Message sent successfully! I&apos;ll get back to you soon.
                 </motion.div>
               )}
-              
-              {/* Message d'erreur */}
+
               {formError && (
                 <motion.div
                   initial={{ opacity: 0, scale: 0.9 }}
@@ -801,12 +871,12 @@ what is essential is invisible to the eye.”
                   ✗ Something went wrong. Please try again or email me directly.
                 </motion.div>
               )}
-              
+
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
                 type="submit"
-                className="w-full py-3 bg-[#C47A4D] text-white rounded-lg text-sm tracking-wider hover:bg-[#B56A3D] transition-all duration-300 shadow-md hover:shadow-lg"
+                className="w-full py-3 bg-[#C47A4D] text-white rounded-lg text-sm tracking-wider hover:bg-[#B56A3D] transition-colors duration-300 shadow-md"
               >
                 Send Message
               </motion.button>
@@ -816,18 +886,105 @@ what is essential is invisible to the eye.”
       </motion.section>
 
       {/* ========== FOOTER ========== */}
-      <motion.footer
-        initial={{ opacity: 0 }}
-        whileInView={{ opacity: 1 }}
-        transition={{ duration: 0.5 }}
-        viewport={{ once: true }}
-        className="px-6 md:px-12 py-6 text-center border-t border-[#C47A4D]/10"
-      >
+      <footer className="px-6 md:px-12 py-6 text-center border-t border-[#C47A4D]/10">
         <p className="text-[#555555] text-xs">
           Enrica Lai © {new Date().getFullYear()} — All rights reserved
         </p>
-      </motion.footer>
+      </footer>
 
+      {/* ========== BACK TO TOP ========== */}
+      <AnimatePresence>
+        {scrolled && (
+          <motion.a
+            href="#home"
+            aria-label="Back to top"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="fixed bottom-6 right-6 z-40 w-10 h-10 rounded-full bg-[#C47A4D] text-white flex items-center justify-center shadow-lg hover:bg-[#B56A3D] transition-colors"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
+            </svg>
+          </motion.a>
+        )}
+      </AnimatePresence>
+
+      {/* ========== LIGHTBOX ========== */}
+      <AnimatePresence>
+        {current && (
+          <motion.div
+            key="lightbox"
+            role="dialog"
+            aria-modal="true"
+            aria-label={current.title}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="fixed inset-0 z-[100] bg-[#1a1512]/95 backdrop-blur-sm flex flex-col items-center justify-center p-4 md:p-10"
+            onClick={closeLightbox}
+          >
+            <button
+              onClick={closeLightbox}
+              aria-label="Close"
+              className="absolute top-5 right-5 text-white/70 hover:text-white transition-colors"
+            >
+              <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+
+            {total > 1 && (
+              <>
+                <button
+                  onClick={(e) => { e.stopPropagation(); prev(); }}
+                  aria-label="Previous artwork"
+                  className="absolute left-3 md:left-8 top-1/2 -translate-y-1/2 text-white/60 hover:text-white transition-colors p-2"
+                >
+                  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 5l-7 7 7 7" />
+                  </svg>
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); next(); }}
+                  aria-label="Next artwork"
+                  className="absolute right-3 md:right-8 top-1/2 -translate-y-1/2 text-white/60 hover:text-white transition-colors p-2"
+                >
+                  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5l7 7-7 7" />
+                  </svg>
+                </button>
+              </>
+            )}
+
+            <motion.div
+              key={current.id}
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.3 }}
+              className="flex flex-col items-center max-w-full"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={current.image}
+                alt={`${current.title} — ${current.technique}, ${current.year}`}
+                className="w-auto h-auto max-w-full max-h-[75vh] object-contain rounded-md shadow-2xl"
+              />
+              <div className="mt-5 text-center">
+                <h3 className={`${SERIF} text-2xl text-white`}>{current.title}</h3>
+                <p className="text-[#E0B08F] text-xs tracking-wider mt-1">
+                  {current.technique} • {current.dimensions} • {current.year}
+                </p>
+                <p className="text-white/40 text-xs mt-2">
+                  {(lightbox ?? 0) + 1} / {total}
+                </p>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </main>
   );
 }
