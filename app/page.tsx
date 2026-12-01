@@ -68,6 +68,13 @@ const artworks = [
   { id: 28, title: "Portrait study in black chalk", technique: "Black stone", image: "/images/oeuvres/oeuvre-27.jpg", dimensions: "A3", year: "2020", orientation: "portrait" },
   { id: 29, title: "Cockfight", technique: "Colored pencil", image: "/images/oeuvres/oeuvre-28.jpg", dimensions: "24x32cm", year: "2026", orientation: "landscape" },
   { id: 30, title: "Autoportrait", technique: "Acrylic", image: "/images/oeuvres/oeuvre-29.jpg", dimensions: "20x20cm", year: "2026", orientation: "square" },
+  { id: 31, title: "Mahanoro", technique: "Watercolor", image: "/images/oeuvres/oeuvre-30.jpg", dimensions: "21x29", year: "2026", orientation: "landscape" },
+  { id: 32, title: "Strawberry", technique: "Digital", image: "/images/oeuvres/oeuvre-31.jpg", dimensions: "Undefined", year: "2026", orientation: "portrait" },
+  { id: 33, title: "Pinocchio", technique: "Acrylic", image: "/images/oeuvres/oeuvre-32.jpg", dimensions: "60x60cm", year: "2026", orientation: "square" },
+  { id: 34, title: "Little hand with piano", technique: "Watercolor", image: "/images/oeuvres/oeuvre-33.jpg", dimensions: "7x14cm", year: "2017", orientation: "landscape" },
+  { id: 35, title: "Wild Spirit in Motion", technique: "Acrylic", image: "/images/oeuvres/oeuvre-34.jpg", dimensions: "30x60cm", year: "2026", orientation: "landscape" },
+  { id: 36, title: "Horses", technique: "Acrylic", image: "/images/oeuvres/oeuvre-35.jpg", dimensions: "24x32cm", year: "2026", orientation: "landscape" },
+  { id: 37, title: "Clown", technique: "Colored pencil", image: "/images/oeuvres/oeuvre-36.jpg", dimensions: "20x20cm", year: "2025", orientation: "square" },
 ];
 
 // Dimensions de réservation (évite que la page saute pendant le chargement)
